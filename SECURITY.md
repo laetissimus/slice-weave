@@ -23,7 +23,10 @@ local processing (numpy / scipy)
    v
 <data>/cases/<coded ID>/output/        srr.nii.gz, average.nii.gz, report.json, slices.csv
    v
-viewer in the local browser; exports downloaded from the local server
+viewer in the local browser
+   |  Export button: SliceWeave itself writes the file (no browser download)
+   v
+the export folder (default: the user's Downloads folder)
 ```
 
 Not stored: patient name, ID, birth date, sex, accession number, study/series UIDs, dates,
@@ -34,6 +37,11 @@ study ID: IDs with 6 or more consecutive digits are refused, and an import is re
 case ID contains the patient name or ID found in the images.
 
 ### Exports
+
+SliceWeave writes every export to disk itself, to the folder shown under Export (default:
+Downloads). Deleting a case does not delete its exports. The viewer warns when the folder is
+synced by a cloud service, as far as the path shows it. Why the browser is not involved: see
+"The browser" below.
 
 * **NIfTI (SRR / average), research bundle, slice table**: no patient attributes.
 * **DICOM (de-identified)**: PatientID = coded case ID, empty PatientName, a new study UID,
@@ -59,11 +67,38 @@ outbound traffic blocked by Windows Firewall while tracing every network event
 
 Limits: programs started by SliceWeave run in their own processes and are not covered by the
 in-process guard (only the read-only disk-encryption checks: PowerShell on Windows, fdesetup on
-macOS, lsblk on Linux), and native code that opened sockets without Python would not be seen;
+macOS, lsblk on Linux; and the file manager when you press "Show in folder"), and native code that opened sockets without Python would not be seen;
 none of the bundled libraries (numpy, scipy, pydicom, GDCM) does so in the code paths used.
 
 The viewer page loads only files served by the local server (fonts are bundled; no CDN). The
 `Content-Security-Policy: default-src 'self'` header enforces this in the browser.
+
+## The browser
+
+The viewer runs in your browser, which is a separate program with its own background traffic. The
+guard above does not cover it, and a page cannot switch that traffic off.
+
+**Downloads.** Browsers check downloaded files with an online service. Chrome's Safe Browsing sends
+Google the file's name, size, checksum and address (here `http://127.0.0.1:...`), not the
+contents; Edge has a similar check (SmartScreen). This happens for files from 127.0.0.1 as well,
+and also when a page writes into a folder with the File System Access API. SliceWeave up to 0.1.2
+exported through browser downloads, so the coded case ID in the file name could reach Google.
+Since 0.1.3 no export passes through the browser: the program writes the file and the page only
+gets its name and folder. `tools/audit_network.py` (run by the tests and by every build) fails if
+a browser download, a "save file" browser API or an attachment header comes back, and the Windows
+build checks the exports of the executable itself.
+
+Checked with Chrome 159 on Linux, Safe Browsing on, simulated data, by recording Chrome's own
+network log while pressing the export buttons: with 0.1.2 Chrome contacted
+`sb-ssl.google.com/safebrowsing/clientreport/download`; with 0.1.3 all six exports were saved
+with no such request. Not tested in Edge.
+
+**Other browser traffic.** In the same recordings Chrome contacted Google for updates, a spelling
+dictionary and form autofill (hashed names of the form fields, not what is typed in them). The
+case ID did not appear in the addresses of those requests or in the data recorded for them.
+Browsers managed by an institution can also have upload or download scanning switched on by IT;
+SliceWeave cannot see or change that. The command line (`sliceweave recon`) works without a
+browser.
 
 ## Local server
 

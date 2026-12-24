@@ -72,6 +72,7 @@
       r.textContent = `${s.over_retention.length} case(s) older than ${s.retention_days} days: ${s.over_retention.join(", ")}. `;
       r.append(el("button", { class: "danger", text: "Delete them", onclick: async () => { if (!confirm("Delete these cases?")) return; await api("POST", "/api/retention/purge"); r.hidden = true; loadCases(); } }));
     }
+    if (s.export) showFolder(s.export);
     setView(store.get("view") || "three");
     await loadCases();
     const last = store.get("case");
@@ -445,24 +446,53 @@
   }
   $("#btnReorient").addEventListener("click", () => doReorient(false));
   $("#btnReorientReset").addEventListener("click", () => doReorient(true));
-  const dl = kind => { window.location.href = `/api/cases/${S.cid}/download/${kind}`; };
-  $("#expNifti").addEventListener("click", () => dl("nifti"));
-  $("#expAvg").addEventListener("click", () => dl("average"));
-  $("#expDicom").addEventListener("click", () => dl("dicom"));
-  $("#expBundle").addEventListener("click", () => dl("bundle"));
-  $("#expCsv").addEventListener("click", () => dl("csv"));
+  // ---------------------------------------------------------------- exports
+  // The program writes the files to disk; the page never receives them. Browsers report what they
+  // download (name, size, checksum) to an online service. tools/audit_network.py guards this.
+  let lastSaved = null;
+  const size = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`;
+  function showFolder(x) {
+    $("#expFolder").textContent = x.folder; $("#expFolder").title = x.folder;
+    $("#btnExpDefault").hidden = x.is_default;
+    $("#expSync").hidden = !x.synced;
+    $("#expSync").textContent = x.synced ? `This folder is synced by ${x.synced}: files saved here are uploaded by ${x.synced}. Choose a local folder unless that is approved for these data.` : "";
+  }
+  async function saveExport(path, body, note) {
+    const btns = $$(".exports button"), was = btns.map(b => b.disabled);
+    btns.forEach(b => { b.disabled = true; }); $("#expDone").hidden = true; msg("expMsg", "Saving...");
+    try {
+      const r = (await api("POST", path, body)).data;
+      lastSaved = r.id; $("#expDone").hidden = false;
+      msg("expMsg", `Saved ${r.name} (${size(r.bytes)}).${note ? " " + note : ""}`, "ok");
+    } catch (e) { msg("expMsg", e.message, "err"); }
+    finally { btns.forEach((b, i) => { b.disabled = was[i]; }); }
+  }
+  for (const [id, kind] of [["expNifti", "nifti"], ["expAvg", "average"], ["expDicom", "dicom"], ["expBundle", "bundle"], ["expCsv", "csv"]]) {
+    $("#" + id).addEventListener("click", () => saveExport(`/api/cases/${S.cid}/export/${kind}`));
+  }
+  $("#btnReveal").addEventListener("click", async () => {
+    try { await api("POST", "/api/export-folder/reveal", { id: lastSaved }); } catch (e) { msg("expMsg", e.message, "err"); }
+  });
+  $("#btnExpFolder").addEventListener("click", () => {
+    const box = $("#expFolderBox"); box.hidden = !box.hidden; msg("expFolderMsg", "");
+    if (!box.hidden) { $("#expFolderInput").value = $("#expFolder").textContent; $("#expFolderInput").select(); }
+  });
+  async function setFolder(folder) {
+    try { showFolder((await api("PUT", "/api/export-folder", { folder })).data); $("#expFolderBox").hidden = true; }
+    catch (e) { msg("expFolderMsg", e.message, "err"); }
+  }
+  $("#expFolderBox").addEventListener("submit", ev => {
+    ev.preventDefault();
+    const f = $("#expFolderInput").value.trim();
+    if (!f) { msg("expFolderMsg", "Type the full path of a folder.", "err"); return; }
+    setFolder(f);
+  });
+  $("#btnExpDefault").addEventListener("click", () => setFolder(""));
   $("#expDicomStudy").addEventListener("click", () => $("#refDicom").click());
   $("#refDicom").addEventListener("change", async e => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     const fd = new FormData(); fd.append("reference", f, "reference.dcm"); fd.append("which", "srr");
-    msg("expMsg", "Writing the DICOM series...");
-    try {
-      const r = await api("POST", `/api/cases/${S.cid}/dicom-attached`, fd);
-      const url = URL.createObjectURL(new Blob([r.data], { type: "application/zip" }));
-      const a = el("a", { href: url, download: `${S.cid}_sliceweave_dicom_study.zip` }); document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      msg("expMsg", "DICOM series attached to the original study (contains identifiers).", "ok");
-    } catch (err) { msg("expMsg", err.message, "err"); }
+    await saveExport(`/api/cases/${S.cid}/dicom-attached`, fd, "It contains patient identifiers.");
   });
 
   async function loadReport() {

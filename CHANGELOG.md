@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.1.2 (unreleased)
+## 0.1.3 (unreleased)
+
+* **Privacy fix: exports no longer go through the browser.** Chrome's download check (Safe
+  Browsing) sent Google the name, size and checksum of each exported file it checked; no image
+  contents. File names contain the coded case ID. All releases up to 0.1.2 are affected.
+  SliceWeave now writes the files itself (default: Downloads; Export > Change), so no browser
+  handles them. Details and test: SECURITY.md, "The browser".
+* Export folder is remembered; *Show in folder*; nothing is overwritten; warning when the folder is
+  synced by a cloud service.
+* `tools/audit_network.py` and the Windows build fail if a browser download comes back.
+
+## 0.1.2 (2026-11-24)
 
 * **Denoising step** (Settings > Denoise; on by default for adult/pediatric T2, off for FLAIR and
   fetal, where it lowered lesion contrast and SSIM on the phantoms; `--denoise on|off`): non-local
