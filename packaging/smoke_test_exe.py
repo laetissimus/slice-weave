@@ -3,7 +3,8 @@
   python packaging/smoke_test_exe.py dist/SliceWeave.exe [--full]
 
 Checks: --version, doctor, the server (login link, session, security headers, case creation),
-and with --full the end-to-end self-test run by the executable itself."""
+and with --full a demo case reconstructed and exported through the server (the executable must
+write the files itself, not offer browser downloads) and the end-to-end self-test."""
 import json
 import os
 import queue
@@ -16,6 +17,42 @@ import time
 from pathlib import Path
 
 import requests
+
+
+def check_exports(s, base: str, csrf: str) -> dict:
+    """Demo case -> reconstruction -> exports, saved by the executable to a folder with a space and a
+    non-ASCII letter in its name; the answers must be short JSON, never a file."""
+    h = {"X-SW-CSRF": csrf}
+    default = s.get(f"{base}/api/session", timeout=30).json()["export"]
+    dest = Path(tempfile.mkdtemp(prefix="sliceweave-smoke-")) / "My exports \u00fc"
+    dest.mkdir()
+    cid = s.post(f"{base}/api/demo", json={"kind": "adult"}, headers=h, timeout=60).json()["case_id"]
+
+    def wait(limit=1800):
+        end = time.time() + limit
+        while time.time() < end:
+            j = s.get(f"{base}/api/cases/{cid}/job", timeout=60).json()
+            if j["status"] in ("done", "error", "canceled"):
+                return j
+            time.sleep(2)
+        return {"status": "timeout"}
+    imported = wait()
+    s.put(f"{base}/api/cases/{cid}/plan", json={"params": {"resolution": 2.0}}, headers=h, timeout=60)
+    s.post(f"{base}/api/cases/{cid}/run", headers=h, timeout=60)
+    ran = wait()
+    folder = s.put(f"{base}/api/export-folder", json={"folder": str(dest)}, headers=h, timeout=30)
+    answers = [s.post(f"{base}/api/cases/{cid}/export/{k}", headers=h, timeout=300)
+               for k in ("nifti", "average", "dicom", "bundle", "csv")]
+    files = {p.name: p.stat().st_size for p in dest.iterdir()}
+    shown = s.post(f"{base}/api/export-folder/reveal", json={"id": answers[0].json().get("id")}, headers=h, timeout=30)
+    old = s.get(f"{base}/api/cases/{cid}/download/nifti", timeout=30).status_code
+    print("default export folder:", default, "\nexported:", files)
+    return {"export_default_folder_exists": Path(default["folder"]).is_dir(),
+            "export_written_by_program": (imported["status"] == ran["status"] == "done" and folder.ok and len(files) == 5
+                                          and all(a.ok and a.headers["content-type"] == "application/json" for a in answers)
+                                          and all(files.get(a.json()["name"]) == a.json()["bytes"] > 0 for a in answers)),
+            "export_no_browser_download": old == 404 and all("content-disposition" not in a.headers for a in answers),
+            "export_show_in_folder": shown.ok}
 
 
 def main():
@@ -82,6 +119,8 @@ def main():
               and js.ok and made.ok and nocsrf.status_code == 403)
         results["server_encryption_check"] = sess.json().get("encryption") if sess.ok else None
         results["server_network_guard_active"] = bool(sess.ok and sess.json().get("network_guard", {}).get("active"))
+        if full and ok:
+            results.update(check_exports(s, f"http://127.0.0.1:{port}", csrf))
     results["server"] = ok
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)

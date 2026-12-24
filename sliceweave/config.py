@@ -9,10 +9,10 @@ import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-# Version = the GitHub release tag (v0.1.1 -> "0.1.1"). The build stamps it into _version.py: from the
-# release tag when the release workflow builds, otherwise from `git describe` ("0.1.1+3.g1a2b3c4": 3
-# commits after v0.1.1). Running from source without a stamp shows the last release + "+dev".
-BASE_VERSION = "0.1.1"
+# Version = the GitHub release tag (v0.1.2 -> "0.1.2"). The build stamps it into _version.py: from the
+# release tag when the release workflow builds, otherwise from `git describe` ("0.1.2+3.g1a2b3c4": 3
+# commits after v0.1.2). Running from source without a stamp shows the last release + "+dev".
+BASE_VERSION = "0.1.2"
 
 
 def _version() -> str:
@@ -35,6 +35,7 @@ class Settings:
     retention_days: int = 30
     max_upload_gb: float = 8.0
     max_voxels: int = 30_000_000
+    export_dir: str = ""  # where exports are saved; empty = the user's Downloads folder
 
     @property
     def root(self) -> Path:
@@ -56,6 +57,18 @@ class Settings:
             except OSError:
                 pass
         return self
+
+    def remember(self, **kw):
+        """Change settings and keep them for the next start (other stored settings stay as they are)."""
+        for k, v in kw.items():
+            setattr(self, k, v)
+        self.ensure()
+        p = self.root / "settings.json"
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        except (OSError, ValueError):
+            raw = {}
+        p.write_text(json.dumps({**raw, **kw}, indent=2), encoding="utf-8")
 
     def save(self):
         self.ensure()

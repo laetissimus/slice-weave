@@ -162,7 +162,16 @@
       </div>
       <input type="file" id="refDicom" hidden>
       <p class="hint">"To original study": PACS files the series with the original exam. The chosen file is read in memory only; the zip then contains identifiers.</p>
-      <div class="msg" id="expMsg"></div>
+      <div class="msg" id="expMsg" role="status"></div>
+      <div class="row left" id="expDone" hidden><button id="btnReveal" class="ghost">Show in folder</button></div>
+      <div class="saveto"><span class="k">Saves to</span><span class="v" id="expFolder">-</span><button id="btnExpFolder" class="ghost">Change</button></div>
+      <form id="expFolderBox" hidden>
+        <label class="field">Folder (full path) <input id="expFolderInput" type="text" spellcheck="false" autocomplete="off"></label>
+        <div class="row left"><button type="submit" class="primary">Use this folder</button><button type="button" id="btnExpDefault" class="ghost">Downloads</button></div>
+        <div class="msg" id="expFolderMsg"></div>
+      </form>
+      <p class="warn small" id="expSync" hidden></p>
+      <p class="hint">SliceWeave writes the files itself. They are not browser downloads, so Chrome's or Edge's online download check does not see them.</p>
     </section>
     <section>
       <h2>Slice check</h2>

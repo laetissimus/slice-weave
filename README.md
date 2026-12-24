@@ -109,6 +109,18 @@ the coded case ID; nothing identifies the patient unless you choose "DICOM (to o
 
 Every export carries "RESEARCH USE ONLY" (DICOM ImageComments, README, NIfTI description).
 
+**Where the files go.** SliceWeave writes them itself, by default to your Downloads folder. *Change*
+sets another folder (type or paste its full path; it is remembered), *Show in folder* opens
+Explorer / Finder at the saved file. Nothing is overwritten: a second export gets " (1)" in its
+name. A warning appears if the folder is synced by a cloud service (OneDrive, Dropbox, Google
+Drive, Box, iCloud).
+
+**Why not a browser download?** Browsers check downloads online: Chrome's Safe Browsing sends
+Google the file's name, size and checksum, also for files that come from this computer. Up to
+0.1.2 exports were browser downloads, so this applied to them (not to the image contents). Since
+0.1.3 the browser never receives the file, so there is nothing for it to check. See
+[SECURITY.md](SECURITY.md#the-browser).
+
 ## Cycles
 
 A **cycle** is one round of: motion correction against the current reconstruction, intensity
@@ -307,7 +319,7 @@ python packaging/build_windows.py
 **Versions.** The version the program shows ("This computer" > Version, the report, DICOM
 SoftwareVersions, the .exe file properties) is the GitHub release tag: a release `v0.1.2` builds
 as 0.1.2, and the release job fails if the two differ. Builds of other commits show the last
-release plus the commits since (`0.1.1+3.g1a2b3c4`); running from source shows `0.1.1+dev`. To
+release plus the commits since (`0.1.2+3.g1a2b3c4`); running from source shows `0.1.2+dev`. To
 release: merge to `main`, then publish a GitHub release with a new tag `vX.Y.Z`.
 
 ## Repository layout

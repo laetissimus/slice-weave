@@ -8,6 +8,8 @@ Security model (see SECURITY.md), shared with the GBM Infiltration Workbench:
   Origin; the Host header must be 127.0.0.1/localhost on our port (DNS rebinding);
 * strict Content-Security-Policy: the page loads nothing from the internet;
 * uploads are staged in the data folder's temp area and deleted after import;
+* exports are written to disk by this process (savefile.py). No route serves a file as a browser
+  download, because browsers report downloads to an online reputation service;
 * the network guard (netguard.py) refuses every non-loopback connection of this process.
 """
 from __future__ import annotations
@@ -29,7 +31,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Redire
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import export, hooks, ingest, layers, netguard, security, workflow
+from . import export, hooks, ingest, layers, netguard, savefile, security, workflow
 from .config import NAME, RESEARCH_BANNER, VERSION, Settings
 from .deid import DeidError, validate_case_id
 from .geometry import Grid
@@ -203,7 +205,7 @@ def create_app(settings: Settings, token: str, port: int) -> Starlette:
         return ok({"csrf": csrf_secret, "version": VERSION, "name": NAME, "banner": RESEARCH_BANNER,
                    "data_dir": str(settings.root), "retention_days": settings.retention_days, "over_retention": over,
                    "encryption": security.disk_encryption_status(settings.root), "network_guard": netguard.status(),
-                   "hooks": hooks.status(), "steps": STEPS})
+                   "hooks": hooks.status(), "steps": STEPS, "export": export_info()})
 
     async def cases(req):
         if req.method == "GET":
@@ -421,31 +423,41 @@ def create_app(settings: Settings, token: str, port: int) -> Starlette:
         r = await run_in_threadpool(workflow.reorient, store, cid, b.get("rx", 0), b.get("ry", 0), b.get("rz", 0))
         return ok({"result": r})
 
-    async def download(req):
-        cid = cid_of(req)
-        kind = req.path_params["kind"]
+    # exports: written to disk here; the browser only gets the file's name and folder
+    saved: dict[str, Path] = {}  # files saved in this session, by random id (for "Show in folder")
+
+    def export_info() -> dict:
+        d = savefile.folder(settings.export_dir)
+        return {"folder": str(d), "is_default": not settings.export_dir, "synced": savefile.synced_by(d)}
+
+    def _save(name: str, content) -> dict:
+        p = savefile.write(savefile.folder(settings.export_dir), name, content)
+        key = secrets.token_urlsafe(8)
+        saved[key] = p
+        return {"id": key, "name": p.name, "folder": str(p.parent), "bytes": p.stat().st_size,
+                "synced": savefile.synced_by(p.parent)}
+
+    def _export(cid: str, kind: str) -> dict:
         c = store.load(cid)
-        d = store.dir(cid) / "output"
-        if kind in ("nifti", "average"):
-            p = export.output_paths(store, cid)["srr" if kind == "nifti" else "average"]
-            name = export.nifti_name(c) if kind == "nifti" else export.nifti_name(c).replace("_sliceweave_", "_average_")
-            return FileResponse(p, filename=name, media_type="application/gzip")
-        if kind == "report":
-            return FileResponse(d / "report.json", filename=f"{cid}_report.json", media_type="application/json")
+        paths = export.output_paths(store, cid)  # raises when there is no reconstruction yet
+        if kind == "nifti":
+            return _save(export.nifti_name(c), paths["srr"])
+        if kind == "average":
+            return _save(export.nifti_name(c).replace("_sliceweave_", "_average_"), paths["average"])
         if kind == "csv":
-            return FileResponse(d / "slices.csv", filename=f"{cid}_slices.csv", media_type="text/csv")
+            return _save(f"{cid}_slices.csv", store.dir(cid) / "output" / "slices.csv")
         if kind == "bundle":
-            data = await run_in_threadpool(export.bundle_zip, store, cid)
-            return _zip(data, f"{cid}_sliceweave_bundle.zip")
+            return _save(f"{cid}_sliceweave_bundle.zip", export.bundle_zip(store, cid))
         if kind == "dicom":
-            which = req.query_params.get("which", "srr")
-            data = await run_in_threadpool(export.dicom_zip, store, cid, which if which in ("srr", "average") else "srr")
-            return _zip(data, f"{cid}_sliceweave_dicom.zip")
-        return err("unknown export")
+            return _save(f"{cid}_sliceweave_dicom.zip", export.dicom_zip(store, cid))
+        raise StoreError("unknown export")
+
+    async def save_export(req):
+        return ok(await run_in_threadpool(_export, cid_of(req), req.path_params["kind"]))
 
     async def dicom_attached(req):
         """DICOM export with the original study's patient/study attributes, read from one DICOM
-        file chosen now. The file and the attributes are not stored; the zip is streamed back."""
+        file chosen now. The file and the attributes are not stored; only the exported zip has them."""
         cid = cid_of(req)
         raw = None
         async with req.form(max_files=2, max_fields=10) as form:
@@ -460,12 +472,25 @@ def create_app(settings: Settings, token: str, port: int) -> Starlette:
         except Exception as e:  # noqa: BLE001
             return err(f"not a usable DICOM file: {e}")
         data = await run_in_threadpool(export.dicom_zip, store, cid, which if which in ("srr", "average") else "srr", attrs)
+        r = await run_in_threadpool(_save, f"{cid}_sliceweave_dicom_study.zip", data)
         store.log(cid, "DICOM export attached to the original study (identifiers not stored)")
-        return _zip(data, f"{cid}_sliceweave_dicom_study.zip")
+        return ok(r)
 
-    def _zip(data: bytes, name: str):
-        return Response(data, media_type="application/zip",
-                        headers={"content-disposition": f'attachment; filename="{name}"'})
+    async def export_folder(req):
+        b = await body_json(req)
+        new = str(await run_in_threadpool(savefile.check_folder, b["folder"])) if b.get("folder") else ""
+        settings.remember(export_dir=new)
+        return ok(export_info())
+
+    async def export_reveal(req):
+        b = await body_json(req)
+        p = saved.get(str(b.get("id") or ""))
+        if p is None:  # only files saved in this session, never a path sent by the page
+            return err("unknown file")
+        if not p.exists():
+            return err(f"{p.name} is no longer in {p.parent}")
+        await run_in_threadpool(savefile.reveal, p)
+        return ok()
 
     async def demo(req):
         b = await body_json(req)
@@ -502,8 +527,10 @@ def create_app(settings: Settings, token: str, port: int) -> Starlette:
         Route("/api/cases/{cid}/job", job),
         Route("/api/cases/{cid}/report", report),
         Route("/api/cases/{cid}/reorient", reorient, methods=["POST"]),
-        Route("/api/cases/{cid}/download/{kind}", download),
+        Route("/api/cases/{cid}/export/{kind}", save_export, methods=["POST"]),
         Route("/api/cases/{cid}/dicom-attached", dicom_attached, methods=["POST"]),
+        Route("/api/export-folder", export_folder, methods=["PUT"]),
+        Route("/api/export-folder/reveal", export_reveal, methods=["POST"]),
         Route("/api/retention/purge", purge, methods=["POST"]),
         Mount("/static", StaticFiles(directory=str(WEB)), name="static"),
     ]

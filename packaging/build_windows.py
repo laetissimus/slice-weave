@@ -39,7 +39,7 @@ from sliceweave.config import BASE_VERSION  # noqa: E402
 
 def resolve_version() -> str:
     """The version shown by the program: SLICEWEAVE_VERSION (the release workflow sets it to the release
-    tag), else `git describe` (v0.1.1 -> 0.1.1; 3 commits later -> 0.1.1+3.g1a2b3c4), else BASE_VERSION+dev."""
+    tag), else `git describe` (v0.1.2 -> 0.1.2; 3 commits later -> 0.1.2+3.g1a2b3c4), else BASE_VERSION+dev."""
     v = os.environ.get("SLICEWEAVE_VERSION", "").strip()
     if v:
         v = v[1:] if v[:1] in "vV" else v
@@ -100,6 +100,10 @@ Nothing to install. Double-click SliceWeave.exe:
 Works offline. Nothing is sent over the network: only 127.0.0.1 can be contacted.
 Data are stored in %USERPROFILE%\\SliceWeave-Data (change with --data or SLICEWEAVE_DATA).
 Use a computer with full-disk encryption (BitLocker); the console shows its status.
+
+Exports are saved by SliceWeave itself to your Downloads folder (change it in the viewer, Export >
+Change). They are not browser downloads, so the browser's download check (Safe Browsing in Chrome,
+SmartScreen in Edge) does not see them and sends nothing about them.
 
 From a terminal the same commands as `sliceweave` are available, for example:
   SliceWeave.exe recon --mode fetal -o out.nii.gz <DICOM folders or NIfTI stacks>

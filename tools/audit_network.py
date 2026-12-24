@@ -35,6 +35,9 @@ PY_PATTERNS = {
     "server bind": r"uvicorn\.run|host=",
     "browser launch": r"webbrowser\.",
     "external program": r"subprocess\.|os\.system|os\.popen|Popen\(",
+    # browsers report downloads (name, size, checksum) to an online service: exports are written to
+    # disk by savefile.py instead, so none of these may appear
+    "browser download": r"(?i)content-disposition|FileResponse\([^)]*filename=",
 }
 JS_PATTERNS = {
     "fetch": r"\bfetch\(",
@@ -44,6 +47,8 @@ JS_PATTERNS = {
     "importScripts": r"importScripts",
     "external resource tag": r"<(script|link|img|iframe)[^>]+(src|href)=[\"']?(https?:)?//",
     "css import/url": r"@import|url\(\s*[\"']?(https?:)?//",
+    "browser download": (r"createObjectURL|\bdownload\s*[:=]|<a[^>]+\bdownload\b|showSaveFilePicker|showDirectoryPicker"
+                         r"|showOpenFilePicker|createWritable|location\.(href|assign|replace)|window\.open"),
 }
 URL = re.compile(r"(?:https?|wss?|ftp)://([A-Za-z0-9.\-\[\]:]+)")
 LOCAL = re.compile(r"^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$")
@@ -58,6 +63,7 @@ REVIEWED = {
     ("server.py", "server bind"): "uvicorn bound to 127.0.0.1 only; no option to change it",
     ("server.py", "browser launch"): "opens the local login link http://127.0.0.1:<port>/login in the user's browser",
     ("security.py", "external program"): "local OS checks: fdesetup / PowerShell BitLocker property / manage-bde / df / lsblk",
+    ("savefile.py", "external program"): "shows a file saved in this session in the local file manager (Explorer / Finder / xdg-open)",
     ("cli.py", "server bind"): "false positive: argparse help text",
     ("app.js", "fetch"): "same-origin only: every call goes through api() with a path starting /api/",
 }
